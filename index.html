@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The page may load only its own files and may talk only to GitHub's API. Nothing else can run or receive data. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Work Timeline</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<section id="gate" class="gate" hidden>
+  <form id="gate-form" class="gatebox" autocomplete="off">
+    <h1>Work Timeline</h1>
+    <p>See everything that happened on your GitHub Project issues, in order: status changes, comments, pull requests, merges, Claude prompts and eval runs.</p>
+    <p>To read your projects, this page needs a GitHub access token. The token stays in this browser and is sent only to GitHub.</p>
+    <ol>
+      <li><a href="https://github.com/settings/tokens/new?scopes=repo,read:project&description=Work%20Timeline" target="_blank" rel="noopener">Create a token on GitHub</a> (the two permissions it needs, “repo” and “read:project”, are already ticked).</li>
+      <li>Copy the token GitHub shows you and paste it here.</li>
+    </ol>
+    <label class="lbl" for="token">Access token</label>
+    <input id="token" type="password" placeholder="ghp_…" spellcheck="false" required>
+    <button id="gate-go" type="submit" class="primary">Open my projects</button>
+    <p id="gate-msg" class="msg" role="alert"></p>
+  </form>
+</section>
+
+<div id="app" class="app" hidden>
+  <header class="top">
+    <h1>Work Timeline</h1>
+    <div class="field"><label class="lbl" for="project">Project</label><select id="project"></select></div>
+    <div class="counts num" id="counts"></div>
+    <span class="spacer"></span>
+    <span class="lbl" id="fetched"></span>
+    <button id="refresh" type="button">Refresh</button>
+    <button id="forget" type="button">Forget token</button>
+  </header>
+
+  <main class="split" id="split">
+    <aside class="pane left" id="left">
+      <button class="rail" id="expand" type="button" aria-label="Show the issue panel" title="Show the issue panel" hidden>»</button>
+      <div class="fixed">
+        <div class="lhead"><span class="lbl">Issues</span><button id="collapse" type="button" aria-label="Hide the issue panel" title="Hide the issue panel">«</button></div>
+        <input id="q-issues" type="search" placeholder="Search issues by number or title" aria-label="Search issues">
+        <div class="fgrid" id="filters"></div>
+      </div>
+      <div class="scroll"><div id="treewrap"><ul class="tree" id="tree"></ul></div></div>
+      <div class="legend"><span><i class="dot prog"></i>In progress</span><span><i class="dot"></i>Not started</span><span><i class="dot done"></i>Done</span></div>
+    </aside>
+    <div class="grip" id="grip" role="separator" aria-orientation="vertical" aria-label="Drag to resize the issue panel" tabindex="0"></div>
+
+    <section class="pane right">
+      <div class="fixed ihead" id="ihead"></div>
+      <div class="tabs" role="tablist">
+        <button id="tab-timeline" role="tab" type="button">Timeline</button>
+        <button id="tab-evals" role="tab" type="button">Evals</button>
+        <span class="tabnote" id="tabnote"></span>
+      </div>
+
+      <div class="scroll" id="pane-timeline"><div class="tpane">
+        <div class="sumrow" id="tiles"></div>
+        <div class="subprog" id="subprog"></div>
+        <div class="bar">
+          <div class="barrow"><span class="lbl">Show</span><div class="chips" id="chips"></div>
+            <button class="link" id="chips-all" type="button">All</button><button class="link" id="chips-none" type="button">None</button></div>
+          <div class="barrow">
+            <label class="lbl" for="d-from">From</label><input id="d-from" type="date">
+            <label class="lbl" for="d-to">To</label><input id="d-to" type="date">
+            <label class="lbl" for="order">Order</label><select id="order"><option value="old">Oldest first</option><option value="new">Newest first</option></select>
+            <label><input id="incl" type="checkbox" checked> Include sub-issues</label>
+            <input id="q-tl" type="search" placeholder="Search in timeline" aria-label="Search in timeline">
+          </div>
+        </div>
+        <div id="tl"></div>
+      </div></div>
+
+      <div class="scroll" id="pane-evals" hidden><div class="tpane">
+        <div class="sumrow" id="evtiles"></div>
+        <div class="chartbox" id="chartbox"></div>
+        <div class="bar">
+          <div class="barrow"><span class="lbl">Show runs</span>
+            <label><input type="checkbox" class="vf" id="vf-pass" value="PASS" checked> Passed</label>
+            <label><input type="checkbox" class="vf" id="vf-fail" value="FAIL" checked> Failed</label>
+            <label><input type="checkbox" class="vf" id="vf-other" value="OTHER" checked> Incomplete or invalid</label>
+            <button class="link" id="runs-open" type="button">Expand all</button><button class="link" id="runs-close" type="button">Collapse all</button>
+          </div>
+        </div>
+        <div id="runs"></div>
+      </div></div>
+    </section>
+  </main>
+</div>
+<div id="toast" hidden></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
