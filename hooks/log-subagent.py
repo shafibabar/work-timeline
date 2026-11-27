@@ -18,7 +18,7 @@ import os
 import sys
 import time
 
-from wt_common import MAX_CHARS, enqueue, redact, run, target
+from wt_common import MAX_CHARS, Usage, enqueue, money, redact, run, target
 
 MAX_STEPS = 150          # steps kept per sub-agent
 MAX_STEP_CHARS = 120
@@ -85,7 +85,7 @@ def read_run(data, cwd):
             meta = json.load(f)
     except (OSError, ValueError):
         pass
-    said, steps, texts, tokens = [], [], [], {}
+    said, steps, texts, usage = [], [], [], Usage()
     brief = handback = started = model = ""
     for entry in entries(path):
         message = entry.get("message") or {}
@@ -97,8 +97,7 @@ def read_run(data, cwd):
                 said += [b.get("text") or "" for b in blocks if isinstance(b, dict) and b.get("type") == "text" and (b.get("text") or "").strip()]
             continue
         model = message.get("model") or model
-        usage = (message.get("usage") or {}).get("output_tokens") or 0
-        tokens[message.get("id")] = max(tokens.get(message.get("id"), 0), usage)
+        own = True
         for b in blocks:
             if not isinstance(b, dict):
                 continue
@@ -108,20 +107,24 @@ def read_run(data, cwd):
                 name, tool_input = str(b.get("name") or "tool"), b.get("input") if isinstance(b.get("input"), dict) else {}
                 if meta.get("toolUseId") and b.get("id") == meta["toolUseId"]:
                     # A fork's transcript opens with the parent's own call that spawned it: that is the brief, and nothing before it is the fork's work.
-                    brief, said, steps, texts, tokens, started = str(tool_input.get("prompt") or ""), [], [], [], {}, ""
+                    brief, said, steps, texts, usage, started = str(tool_input.get("prompt") or ""), [], [], [], Usage(), ""
+                    own = False
                 elif name == "SubagentHandback":
                     handback = str(tool_input.get("message") or "")
                 elif name == "StructuredOutput":
                     handback = json.dumps(tool_input, indent=1)
                 else:
                     steps.append({"at": stamp, "tool": name, "text": step_text(tool_input, cwd)})
+        if own:
+            usage.add(message)
     result = data.get("last_assistant_message") or handback or (texts[-1] if texts else "")
-    record = {
+    spent = usage.record()
+    return {
         "description": clip(meta.get("description"), 200), "model": model, "started": started,
         "brief": clip(brief or brief_from(said)), "steps": steps[:MAX_STEPS], "steps_dropped": max(0, len(steps) - MAX_STEPS),
-        "result": clip(result), "out_tokens": sum(tokens.values()), "depth": meta.get("spawnDepth"), "phase": meta.get("workflowPhase"),
+        "result": clip(result), "out_tokens": spent["tokens"]["out"], "depth": meta.get("spawnDepth"), "phase": meta.get("workflowPhase"),
+        **({k: spent[k] for k in ("cost", "tokens", "unpriced", "prices")} if spent["responses"] else {}),
     }
-    return record
 
 
 def seconds_between(start, end):
@@ -139,7 +142,7 @@ def took(seconds):
 
 def hidden(record):
     """The record as a hidden block the page reads. Angle brackets are escaped so nothing inside can end the block early."""
-    kept = {k: v for k, v in record.items() if v not in ("", None, [], 0)}
+    kept = {k: v for k, v in record.items() if v not in ("", None, []) and (v != 0 or k == "cost")}
     return "<!-- work-timeline:subagent " + json.dumps(kept, separators=(",", ":")).replace("<", "\\u003c").replace(">", "\\u003e") + " -->"
 
 
@@ -154,7 +157,8 @@ def started_comment(record, now):
 
 def finished_comment(record, now):
     steps, dropped = record["steps"], record["steps_dropped"]
-    facts = [record["description"], f"{len(steps) + dropped} {'step' if len(steps) + dropped == 1 else 'steps'}", took(seconds_between(record["started"], record["finished"]))]
+    facts = [record["description"], f"{len(steps) + dropped} {'step' if len(steps) + dropped == 1 else 'steps'}", took(seconds_between(record["started"], record["finished"])),
+             money(record["cost"]) if "cost" in record and not record.get("unpriced") else ""]
     shown = [f"{s['at'][11:19]}  {s['tool']}" + (f": {s['text']}" if s["text"] else "") for s in steps[:30]]
     if len(steps) + dropped > 30:
         shown.append(f"… and {len(steps) + dropped - 30} more")

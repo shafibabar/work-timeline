@@ -37,7 +37,7 @@ python3 - "$T" <<'PY'
 import json, sys
 T = sys.argv[1]
 u = lambda ts, content, **x: {"type": "user", "timestamp": ts, "message": {"role": "user", "content": content}, **x}
-a = lambda ts, mid, blocks, out=10: {"type": "assistant", "timestamp": ts, "message": {"id": mid, "model": "claude-test-1", "content": blocks, "usage": {"output_tokens": out}}}
+a = lambda ts, mid, blocks, out=10, model="claude-test-1", **u: {"type": "assistant", "timestamp": ts, "message": {"id": mid, "model": model, "content": blocks, "usage": {"output_tokens": out, **u}}}
 use = lambda name, inp, i="t": {"type": "tool_use", "id": i, "name": name, "input": inp}
 res = [{"type": "tool_result", "tool_use_id": "t", "content": "TOOL-OUTPUT-TEXT"}]
 def write(name, lines, meta):
@@ -48,7 +48,7 @@ write("plain", [
     u("2026-01-02T10:00:00.100Z", "<system-reminder>hand back</system-reminder>", isMeta=True),
     a("2026-01-02T10:00:05.000Z", "m1", [use("Bash", {"command": "grep SECRET-COMMAND-TEXT -r .", "description": "Search for the widget builder"})]),
     u("2026-01-02T10:00:06.000Z", res),
-    a("2026-01-02T10:00:07.000Z", "m2", [use("Read", {"file_path": f"{T}/repo/src/widget.js"})], out=5),
+    a("2026-01-02T10:00:07.000Z", "m2", [use("Read", {"file_path": f"{T}/repo/src/widget.js"})], out=20),
     a("2026-01-02T10:00:07.500Z", "m2", [{"type": "text", "text": "thinking aloud"}], out=20),
     u("2026-01-02T10:00:08.000Z", res),
     a("2026-01-02T10:00:09.000Z", "m3", [use("SubagentHandback", {"message": "It is built in src/widget.js. token: hunter2"})]),
@@ -65,6 +65,14 @@ write("wf", [
     u("2026-01-02T10:00:00.100Z", "[Workflow harness — computed task] preamble. The computed task text follows:\n  Review the widget\n  for bugs"),
     a("2026-01-02T10:00:02.000Z", "m1", [{"type": "text", "text": "No bugs found"}]),
 ], {"description": "wf-review", "workflowPhase": "Review"})
+write("priced", [
+    u("2026-01-02T10:00:00.000Z", "Price me"),
+    a("2026-01-02T10:00:01.000Z", "m1", [use("Read", {"file_path": "a"})], out=1000, model="claude-opus-5-5", input_tokens=2000, cache_read_input_tokens=100000, cache_creation_input_tokens=3000, cache_creation={"ephemeral_5m_input_tokens": 1000, "ephemeral_1h_input_tokens": 2000}),
+    a("2026-01-02T10:00:01.500Z", "m1", [{"type": "text", "text": "same response, second block"}], out=1000, model="claude-opus-5-5", input_tokens=2000, cache_read_input_tokens=100000, cache_creation_input_tokens=3000),
+    a("2026-01-02T10:00:02.000Z", "m2", [{"type": "text", "text": "fast"}], out=1000, model="claude-fable-5-2", speed="fast", inference_geo="us"),
+    a("2026-01-02T10:00:03.000Z", "m3", [{"type": "text", "text": "long haiku"}], out=1000, model="claude-haiku-5-5-20260101", input_tokens=150000, server_tool_use={"web_search_requests": 2}),
+    a("2026-01-02T10:00:04.000Z", "m4", [{"type": "text", "text": "done"}], out=1000, model="claude-haiku-5-5", input_tokens=1000),
+], {"description": "Priced"})
 write("long", [u("2026-01-02T10:00:00.000Z", "Do a lot")] + [a("2026-01-02T10:00:01.000Z", f"m{i}", [use("Read", {"file_path": f"file-{i}.txt"})], out=1) for i in range(200)], {})
 PY
 
@@ -95,6 +103,13 @@ ok "fork: the brief is the spawning call's prompt and the parent's steps are lef
 
 reset; run SubagentStop wf >/dev/null
 ok "workflow agent: the brief is the computed task, and the phase is kept" '[ "$(field "d[\"brief\"], d[\"phase\"], d[\"result\"]")" = "('"'"'Review the widget\nfor bugs'"'"', '"'"'Review'"'"', '"'"'No bugs found'"'"')" ] && ! grep -q "own words" "$T/gh.out"'
+
+reset; run SubagentStop priced >/dev/null
+# opus 5.5: (2000*4 + 1000*20 + 100000*4*0.05 + 1000*4*1.25 + 2000*4*2)/1e6 = 0.069 ; fable 5.2 fast, US-only: 1000*40*2*1.1/1e6 = 0.088
+# haiku 5.5 over 100K: 5*(150000*0.10 + 1000*0.50)/1e6 + 2 searches*0.01 = 0.0975 ; haiku 5.5: (1000*0.10 + 1000*0.50)/1e6 = 0.0006
+ok "cost: list prices with cache, fast mode, US-only, long-prompt and web-search rules; a response is counted once" '[ "$(field "d[\"cost\"], d[\"tokens\"], d[\"prices\"][:4]")" = "(0.2551, {'"'"'in'"'"': 153000, '"'"'out'"'"': 4000, '"'"'cache_read'"'"': 100000, '"'"'cache_write'"'"': 3000}, '"'"'2026'"'"')" ] && grep -q "· \$0.255$" "$T/gh.out"'
+reset; run SubagentStop plain >/dev/null
+ok "cost: a model with no known price is named, and no dollar figure is shown for it" '[ "$(field "d[\"cost\"], d[\"unpriced\"]")" = "(0.0, ['"'"'claude-test-1'"'"'])" ] && ! grep -q "^Find the widget.*\\$" "$T/gh.out"'
 
 reset; run SubagentStop long >/dev/null
 ok "a long run keeps 150 steps and counts the rest" '[ "$(field "len(d[\"steps\"]), d[\"steps_dropped\"]")" = "(150, 50)" ] && grep -q "^Do a lot\|200 steps" "$T/gh.out" && grep -q "… and 170 more" "$T/gh.out"'

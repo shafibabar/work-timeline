@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyComment, parseEval, parseAgent, took, LABELS } from "../js/classify.js";
-import { buildEntries, buildRuns, buildAgents, mergeAgents, PHASES, meanScore } from "../js/timeline.js";
+import { classifyComment, parseEval, parseAgent, parseUsage, took, money, LABELS } from "../js/classify.js";
+import { buildEntries, buildRuns, buildAgents, buildCosts, mergeAgents, PHASES, meanScore } from "../js/timeline.js";
 import { buildTree, descendants, counts, isDone, applyIssue } from "../js/tree.js";
 import { issue, items } from "./fixtures.mjs";
 
@@ -14,7 +14,7 @@ test("comment first lines map to the right label", () => {
     ["**Approved (product owner, 2026-11-27):** yes", "Decision"], ["**Go (product owner, 2026-11-27):** start", "Decision"],
     ["**Eval run 4: PASS.** 3/3 cases", "Eval run"], ["**Eval run 3: INVALID** (limit)", "Eval run"],
     ["**Claude prompt** (2026-11-27 10:52)\n\n> hello", "Prompt"], ["**Interruption** (2026-11-27 10:53)", "Interruption"],
-    ["**Sub-agent started: Explore** (2026-11-27 10:54)", "Sub-agent"], ["**Sub-agent finished: my-plugin:reviewer** (2026-11-27 10:55)", "Sub-agent"], ["**Sub-agent notes** for later", "Comment"],
+    ["**Sub-agent started: Explore** (2026-11-27 10:54)", "Sub-agent"], ["**Sub-agent finished: my-plugin:reviewer** (2026-11-27 10:55)", "Sub-agent"], ["**Sub-agent notes** for later", "Comment"], ["**Claude session usage** (to 2026-11-27 10:55 UTC)", "Usage"],
     ["PR #1504 merged into the integration branch", "Comment"], ["Carried from #1450", "Comment"],
   ];
   for (const [body, label] of cases) assert.equal(classifyComment(body).label, label, body);
@@ -89,12 +89,25 @@ test("a sub-agent comment is parsed from its hidden block, and from its first li
 test("sub-agents: start and finish merge into one entry at the start time", () => {
   const es = buildEntries(issue), subs = es.filter(e => e.label === "Sub-agent"), agents = buildAgents(es);
   assert.deepEqual(subs.map(e => [e.ts, e.sum]), [
-    ["2026-01-02T11:10:02Z", "Explore finished · Find the widget tests · 5 steps · 1 min 38 s"],
+    ["2026-01-02T11:10:02Z", "Explore finished · Find the widget tests · 5 steps · 1 min 38 s · $0.123"],
     ["2026-01-02T11:15:00Z", "general-purpose started, no end recorded"]]);
   assert.equal(PHASES[subs[0].ph], "Build");
   assert.deepEqual(agents.map(a => [a.key, a.done, a.secs, a.steps.length, a.stepsDropped]), [["12-a1", true, 98, 2, 3], ["12-a2", false, null, 0, 0]]);
   assert.equal(agents[0].result, "Two test files cover it. <script>alert(1)</script>");
   assert.equal(agents[0].brief, subs[0].body);
+});
+
+test("cost: main sessions, sub-agents and evals add up, and gaps are counted rather than hidden", () => {
+  const es = buildEntries(issue), { runs } = buildRuns(es), agents = buildAgents(es), usage = es.filter(e => e.label === "Usage");
+  assert.deepEqual(usage.map(e => [e.ts, e.sum]), [["2026-01-02T10:05:00Z", "Main session s1 · $4.20 · 40 responses"]], "a session's replaced comment is not counted twice, and the entry sits where the session began");
+  assert.ok(usage[0].body.includes("claude-test-1: $4.20") && usage[0].body.includes("921,120 input tokens (900,000 read from cache, 21,000 written to it), 9,800 output tokens"));
+  const c = buildCosts(es, runs, agents);
+  assert.deepEqual([c.main, c.agents, c.evals, +c.total.toFixed(4), c.sessions], [4.2, 0.1234, 7.01, 11.3334, 1]);
+  assert.deepEqual([c.missing, c.unpriced], [{ agents: 0, evals: 0 }, []]);
+  const old = buildCosts([], [{ cost: null, verdict: "PASS" }, { cost: null, verdict: "INCOMPLETE" }], [{ done: true, cost: null, unpriced: [] }, { done: false, cost: null, unpriced: [] }, { done: true, cost: 1, unpriced: ["m-x"] }]);
+  assert.deepEqual([old.total, old.sessions, old.missing, old.unpriced], [1, 0, { agents: 1, evals: 1 }, ["m-x"]]);
+  assert.deepEqual([parseAgent("**Sub-agent finished: t**").cost, parseUsage("**Claude session usage** <!-- work-timeline:usage {bad -->").cost, parseUsage("nope")], [null, null, null]);
+  assert.deepEqual([money(0), money(0.00061), money(0.0689), money(0.999), money(23.3191), money(1234.5)], ["$0.00", "$0.0006", "$0.069", "$1.00", "$23.32", "$1,234.50"]);
 });
 
 test("sub-agents: a resumed one keeps its first start and latest finish; a finish alone still shows", () => {

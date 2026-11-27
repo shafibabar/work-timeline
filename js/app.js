@@ -3,8 +3,8 @@
 import { client, GitHubError } from "./github.js";
 import * as Q from "./queries.js";
 import { buildTree, descendants, counts, isDone, applyIssue } from "./tree.js";
-import { buildEntries, buildRuns, buildAgents, PHASES, meanScore } from "./timeline.js";
-import { LABELS, took } from "./classify.js";
+import { buildEntries, buildRuns, buildAgents, buildCosts, PHASES, meanScore } from "./timeline.js";
+import { LABELS, took, money, tokenLine } from "./classify.js";
 
 const $ = id => document.getElementById(id);
 const store = {
@@ -39,7 +39,6 @@ const fmtStamp = ts => `${fmtDay(ts)}, ${fmtTime(ts)}`;
 const localDate = ts => { const d = new Date(ts); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 const mins = (a, b) => Math.round((new Date(b) - new Date(a)) / 60000);
 function span(m) { if (m < 1) return "a moment"; if (m < 60) return `${m} min`; if (m < 1440) return `${Math.floor(m / 60)} h ${m % 60} min`; return `${Math.floor(m / 1440)} d ${Math.floor(m % 1440 / 60)} h`; }
-const money = v => "$" + v.toFixed(2);
 const signed = d => (d >= 0 ? "+" : "−") + Math.abs(d).toFixed(2);
 const tile = (v, l) => h("div", { class: "tile" }, h("b", {}, v), h("span", { class: "lbl" }, l));
 function dotClass(i) { return isDone(i) ? "dot done" : /progress|review|test|planning|merge/i.test(i.status) ? "dot prog" : "dot"; }
@@ -203,11 +202,15 @@ function renderHead() {
       h("span", {}, PREFERRED.map(n => i.fields[n]).filter(Boolean).join(" · ")),
       ext(i.url, "Open on GitHub ↗")));
 }
-function renderSummary(entries, runs, agents) {
+function renderSummary(entries, runs, agents, costs) {
   const i = issueOf(S.sel), days = Math.max(1, Math.ceil(mins(i.createdAt, i.closedAt || new Date().toISOString()) / 1440));
   const count = l => entries.filter(e => e.label === l).length;
   $("tiles").replaceChildren(tile(String(days), (days === 1 ? "day " : "days ") + (i.closedAt ? "to close" : "open")), tile(String(count("Prompt")), "prompts"),
-    tile(String(count("Interruption")), "interruptions"), tile(String(agents.length), agents.length === 1 ? "sub-agent" : "sub-agents"), tile(String(runs.length), "eval runs"), tile(money(runs.reduce((s, r) => s + (r.cost || 0), 0)), "eval cost"));
+    tile(String(count("Interruption")), "interruptions"), tile(String(agents.length), agents.length === 1 ? "sub-agent" : "sub-agents"), tile(String(runs.length), "eval runs"), tile(money(costs.total), "total cost"));
+  const gaps = [!costs.sessions ? "no main-session usage is recorded" : "", costs.missing.agents ? `${costs.missing.agents} ${costs.missing.agents === 1 ? "sub-agent has" : "sub-agents have"} no cost recorded` : "",
+    costs.missing.evals ? `${costs.missing.evals} ${costs.missing.evals === 1 ? "eval run has" : "eval runs have"} no cost recorded` : "", costs.unpriced.length ? `no known price for ${costs.unpriced.join(", ")}` : ""].filter(Boolean);
+  $("costline").replaceChildren("Total cost ", h("b", {}, money(costs.total)), " = main session ", h("b", {}, money(costs.main)), " + sub-agents ", h("b", {}, money(costs.agents)), " + evals ", h("b", {}, money(costs.evals)),
+    ". Main session and sub-agents are priced at Anthropic's published API prices; eval cost is as each run reported it.", gaps.length ? ` Not included: ${gaps.join("; ")}.` : "");
   const ks = i.children.map(issueOf);
   $("subprog").replaceChildren(...(ks.length ? [h("span", { class: "lbl" }, `Sub-issues · ${ks.filter(isDone).length} of ${ks.length} done`),
     ...ks.map(k => h("button", { type: "button", title: `${k.title} · ${k.status || k.state}`, on: { click: () => select(k.key) } }, h("i", { class: dotClass(k) }), "#" + k.n))] : []));
@@ -305,18 +308,19 @@ function renderAgents(agents) {
   const done = agents.filter(a => a.done), n = a => a.steps.length + a.stepsDropped;
   $("agtiles").replaceChildren(tile(String(agents.length), agents.length === 1 ? "sub-agent" : "sub-agents"), tile(String(done.length), "finished"),
     tile(String(agents.length - done.length), "no end recorded"), tile(took(done.reduce((s, a) => s + (a.secs || 0), 0)) || "0 s", "total running time"),
-    tile(String(agents.reduce((s, a) => s + n(a), 0)), "steps"), tile(agents.reduce((s, a) => s + a.outTokens, 0).toLocaleString("en-US"), "output tokens"));
+    tile(String(agents.reduce((s, a) => s + n(a), 0)), "steps"), tile(money(agents.reduce((s, a) => s + (a.cost || 0), 0)), "total cost"));
   const shown = [...agents].reverse().filter(a => want.includes(a.done ? "done" : "open") && (!pick.value || a.type === pick.value));
   const cards = shown.map((a, idx) => {
     const day0 = localDate(a.started);
     return h("details", { class: "run agent", open: S.openAgent ? S.openAgent === a.key : idx === 0 },
       h("summary", {}, h("b", {}, a.type), h("span", { class: "verdict " + (a.done ? "DONE" : "OPEN") }, a.done ? "✓ finished" : "◌ no end recorded"),
         a.description ? h("span", {}, a.description) : null, h("span", { class: "lbl" }, "#" + a.issue),
-        h("span", { class: "lbl num" }, [a.done ? `${fmtStamp(a.started)} – ${fmtTime(a.finished)} · ${took(a.secs)}` : `Started ${fmtStamp(a.started)}`, a.done ? `${n(a)} ${n(a) === 1 ? "step" : "steps"}` : null].filter(Boolean).join(" · "))),
+        h("span", { class: "lbl num" }, [a.done ? `${fmtStamp(a.started)} – ${fmtTime(a.finished)} · ${took(a.secs)}` : `Started ${fmtStamp(a.started)}`, a.done ? `${n(a)} ${n(a) === 1 ? "step" : "steps"}` : null, a.cost != null && !a.unpriced.length ? money(a.cost) : null].filter(Boolean).join(" · "))),
       h("div", { class: "in" },
         h("div", { class: "facts num" },
           a.model ? h("span", {}, "Model ", h("b", {}, a.model)) : null,
-          a.outTokens ? h("span", {}, "Output tokens ", h("b", {}, a.outTokens.toLocaleString("en-US"))) : null,
+          a.done ? h("span", {}, "Cost ", h("b", {}, a.cost == null ? "not recorded" : a.unpriced.length ? `no known price for ${a.unpriced.join(", ")}` : money(a.cost))) : null,
+          a.cost != null ? h("span", { title: "Priced at Anthropic's published API prices" }, tokenLine(a.tokens)) : a.outTokens ? h("span", {}, "Output tokens ", h("b", {}, a.outTokens.toLocaleString("en-US"))) : null,
           a.phase ? h("span", {}, "Workflow phase ", h("b", {}, a.phase)) : null,
           a.depth > 1 ? h("span", {}, "Spawned by another sub-agent, depth ", h("b", {}, String(a.depth))) : null,
           ext(a.url, "On GitHub ↗")),
@@ -342,7 +346,7 @@ function renderRight() {
   const at = scopeKeys().map(k => S.issueAt.get(k)).filter(Boolean);
   $("ifetched").textContent = S.loading || !at.length ? "" : `Activity fetched ${fmtTime(Math.min(...at))}`;
   $("refresh-issue").disabled = !!S.loading;
-  renderHead(); renderSummary(entries, runs, agents); renderChips(); renderTimeline(entries); renderEvals(runs, frozen); renderAgents(agents);
+  renderHead(); renderSummary(entries, runs, agents, buildCosts(entries, runs, agents)); renderChips(); renderTimeline(entries); renderEvals(runs, frozen); renderAgents(agents);
 }
 
 // ---------- wiring ----------

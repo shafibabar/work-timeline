@@ -45,10 +45,13 @@ try {
   check("prompt and interruption cards exist", dom.includes("“fix the skill, not the graders”") && dom.includes("Turn interrupted by user"));
   check("the per-issue refresh button and its fetch time are shown", />Refresh this issue<\/button>/.test(dom) && /id="ifetched">Activity fetched \d/.test(dom) && dom.includes(">Refresh board</button>"));
   check("the Sub-agents tab is enabled with 2 sub-agents", dom.includes(">Sub-agents (2)</button>"));
-  check("a sub-agent is one timeline card with a link to its detail", count(/>Open this sub-agent<\/button>/g) === 2 && dom.includes("Explore finished · Find the widget tests · 5 steps · 1 min 38 s"));
+  check("a sub-agent is one timeline card with a link to its detail", count(/>Open this sub-agent<\/button>/g) === 2 && dom.includes("Explore finished · Find the widget tests · 5 steps · 1 min 38 s · $0.123"));
+  check("the timeline shows the total cost and how it is made up", /<b>\$11\.33<\/b><span class="lbl">total cost<\/span>/.test(dom) && /main session <b>\$4\.20<\/b> \+ sub-agents <b>\$0\.123<\/b> \+ evals <b>\$7\.01<\/b>/.test(dom)
+    && dom.includes("Main session s1 · $4.20 · 40 responses"));
   const ag = await chrome("--window-size=1400,900", "--dump-dom", `${base}/smoke-agents.html`);
   check("the Sub-agents tab shows the brief, steps and result", /id="pane-agents">/.test(ag)
     && ag.includes("Find every test that covers the widget.") && ag.includes('title="mcp__files__read_file">read_file</span>') && ag.includes("tests/widget.test.js") && ag.includes("3 later steps were not recorded"));
+  check("the Sub-agents tab shows each cost and the total", /<b>\$0\.123<\/b><span class="lbl">total cost<\/span>/.test(ag) && ag.includes("Cost <b>$0.123</b>") && ag.includes("54,200 input tokens (50,000 read from cache, 3,000 written to it), 420 output tokens"));
   check("a sub-agent with no end is shown as such", ag.includes("◌ no end recorded") && ag.includes("Only the start was recorded."));
   check("no script text from GitHub became markup", !dom.includes("<script>alert") && !ag.includes("<script>alert") && ag.includes("&lt;script&gt;alert(1)"));
   if (process.argv.includes("--shot")) {

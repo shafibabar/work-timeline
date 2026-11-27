@@ -13,7 +13,7 @@ export function prBelongs(pr, n) {
 // issue: the GraphQL Issue node (see queries.js ISSUE_FIELDS). Returns entries sorted oldest first, each with a phase.
 export function buildEntries(issue) {
   const n = issue.number, out = [], seenCommit = new Set(), mergedPrs = new Set();
-  const add = (ts, label, sum, x = {}) => { if (ts) out.push({ issue: n, ts, label, sum, actor: x.actor || "", body: x.body || "", url: x.url || issue.url, kind: x.kind || "", eval: x.eval || null, agent: x.agent || null }); };
+  const add = (ts, label, sum, x = {}) => { if (ts) out.push({ issue: n, ts, label, sum, actor: x.actor || "", body: x.body || "", url: x.url || issue.url, kind: x.kind || "", eval: x.eval || null, agent: x.agent || null, usage: x.usage || null }); };
 
   add(issue.createdAt, "Created", issue.parent ? `Issue created as sub-issue of #${issue.parent.number}` : "Issue created", { actor: login(issue.author), body: issue.body || "" });
   for (const e of (issue.userContentEdits || {}).nodes || []) add(e.editedAt, "Issue edited", "Issue description edited", { actor: login(e.editor) });
@@ -37,7 +37,7 @@ export function buildEntries(issue) {
   for (const t of nodes) {
     const actor = login(t.actor || t.author);
     switch (t.__typename) {
-      case "IssueComment": { const c = classifyComment(t.body); add(t.createdAt, c.label, c.sum, { actor, body: c.body, url: t.url, kind: c.kind, eval: c.eval, agent: c.agent }); break; }
+      case "IssueComment": { const c = classifyComment(t.body); add(t.createdAt, c.label, c.sum, { actor, body: c.body, url: t.url, kind: c.kind, eval: c.eval, agent: c.agent, usage: c.usage }); break; }
       case "ClosedEvent": add(t.createdAt, "Closed/Reopened", "Issue closed", { actor }); break;
       case "ReopenedEvent": add(t.createdAt, "Closed/Reopened", "Issue reopened", { actor }); break;
       case "LabeledEvent": add(t.createdAt, "Label", `Label added: ${t.label.name}`, { actor }); break;
@@ -62,7 +62,7 @@ export function buildEntries(issue) {
       }
     }
   }
-  const merged = mergeAgents(out);
+  const merged = mergeUsage(mergeAgents(out));
   merged.sort((a, b) => a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0);
   return assignPhases(merged);
 }
@@ -87,6 +87,30 @@ export function mergeAgents(entries) {
     e.agent = ag; e.ts = ag.started; e.sum = agentSummary(ag); keep.add(e);
   }
   return entries.filter(e => !e.agent || keep.has(e));
+}
+
+// A session's usage comment is edited as the session goes on, so there is normally one per session. If the hook had to post a
+// replacement, the one that reaches furthest wins. The entry sits where the session's work on the issue began.
+export function mergeUsage(entries) {
+  const best = new Map(), idOf = e => e.usage.session || `${e.url} ${e.ts}`;
+  for (const e of entries) {
+    if (!e.usage) continue;
+    const b = best.get(idOf(e));
+    if (!b || (e.usage.updated || e.ts) > (b.usage.updated || b.ts)) best.set(idOf(e), e);
+  }
+  for (const e of best.values()) if (e.usage.started) e.ts = e.usage.started;
+  return entries.filter(e => !e.usage || best.get(idOf(e)) === e);
+}
+
+// What the work cost, in dollars at list prices: the main sessions, the sub-agents and the eval runs.
+// `missing` counts the pieces that have no cost recorded; `unpriced` names models the hooks had no price for.
+export function buildCosts(entries, runs, agents) {
+  const sum = xs => xs.reduce((s, x) => s + (x || 0), 0), sessions = entries.filter(e => e.usage).map(e => e.usage);
+  const c = { main: sum(sessions.map(u => u.cost)), agents: sum(agents.map(a => a.cost)), evals: sum(runs.map(r => r.cost)),
+    sessions: sessions.length, missing: { agents: agents.filter(a => a.done && a.cost == null).length, evals: runs.filter(r => r.cost == null && r.verdict !== "INCOMPLETE").length },
+    unpriced: [...new Set([...sessions, ...agents].flatMap(x => x.unpriced))].sort() };
+  c.total = c.main + c.agents + c.evals;
+  return c;
 }
 
 // entries (one or many issues, any order) -> sub-agents, oldest first
