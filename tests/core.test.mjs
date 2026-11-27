@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { classifyComment, parseEval, parseAgent, took, LABELS } from "../js/classify.js";
 import { buildEntries, buildRuns, buildAgents, mergeAgents, PHASES, meanScore } from "../js/timeline.js";
-import { buildTree, descendants, counts, isDone } from "../js/tree.js";
+import { buildTree, descendants, counts, isDone, applyIssue } from "../js/tree.js";
 import { issue, items } from "./fixtures.mjs";
 
 test("comment first lines map to the right label", () => {
@@ -115,4 +115,16 @@ test("the tree nests sub-issues, attaches pull requests and skips drafts", () =>
   assert.deepEqual(t.fields.Campaign, ["Alpha", "Beta"]);
   assert.deepEqual(counts(t), { total: 4, by: { "In progress": 1, "Done": 1, "Todo": 1, "No status": 1 } });
   assert.ok(isDone(t.issues.get("octo/demo#12"))); assert.ok(!isDone(t.issues.get("octo/demo#20")));
+});
+
+test("refreshing one issue updates its title, state and status on the tree", () => {
+  const t = buildTree(items), move = (createdAt, status, id) => ({ __typename: "ProjectV2ItemStatusChangedEvent", createdAt, status, project: { id } });
+  const fresh = { title: "Gadget rebuild v2", state: "OPEN", closedAt: null, timelineItems: { nodes: [move("2026-01-03T10:00:00Z", "In Review", "P1"), move("2026-01-03T09:00:00Z", "In progress", "P1"), move("2026-01-03T11:00:00Z", "Shipped", "OTHER")] } };
+  assert.equal(applyIssue(t, "octo/demo#11", fresh, "P1"), true);
+  const i = t.issues.get("octo/demo#11");
+  assert.deepEqual([i.title, i.status, i.fields.Status], ["Gadget rebuild v2", "In Review", "In Review"], "the latest move on this project wins; other projects are ignored");
+  assert.equal(applyIssue(t, "octo/demo#11", fresh, "P1"), false, "nothing changed the second time");
+  assert.equal(applyIssue(t, "octo/demo#20", { title: "Orphan", state: "CLOSED", closedAt: "2026-01-04T00:00:00Z", timelineItems: { nodes: [] } }, "P1"), true);
+  assert.ok(isDone(t.issues.get("octo/demo#20")), "an issue closed with no status counts as done");
+  assert.equal(applyIssue(t, "octo/demo#999", fresh, "P1"), false);
 });

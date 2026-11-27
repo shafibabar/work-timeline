@@ -3,7 +3,8 @@ import { issue, items } from "./fixtures.mjs";
 
 localStorage.clear();
 localStorage.setItem("wt-token", "smoke-test-token");
-const bare = n => ({ number: n, title: `Issue ${n}`, state: "OPEN", url: `https://github.com/octo/demo/issues/${n}`, createdAt: "2026-01-01T08:00:00Z", closedAt: null, body: "",
+const onBoard = n => (items.find(i => i.content.__typename === "Issue" && i.content.number === n) || { content: {} }).content;
+const bare = n => ({ number: n, title: onBoard(n).title || `Issue ${n}`, state: onBoard(n).state || "OPEN", url: `https://github.com/octo/demo/issues/${n}`, createdAt: "2026-01-01T08:00:00Z", closedAt: null, body: "",
   author: { login: "octo" }, parent: null, userContentEdits: { nodes: [] }, timelineItems: { pageInfo: { hasNextPage: false }, nodes: [] } });
 
 window.fetch = async (url, init) => {

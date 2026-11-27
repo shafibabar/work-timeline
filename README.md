@@ -18,7 +18,9 @@ There is no server. The page runs in your browser and reads GitHub directly. Thi
 
 The token is kept in your browser's storage for this page and is sent only to `api.github.com`. The page is built so that nothing else can receive it: it loads no outside scripts, fonts or images, and its security policy allows network requests to GitHub's API only. "Forget token" removes the token and the saved copy of your board from the browser.
 
-The first load of a large board takes about a minute (GitHub hands the items over 100 at a time). After that the board opens instantly from a saved copy and refreshes itself when the copy is more than 15 minutes old. "Refresh" fetches everything again.
+The first load of a large board takes about a minute (GitHub hands the items over 100 at a time). After that the board opens instantly from a saved copy and refreshes itself when the copy is more than 15 minutes old. "Refresh board" fetches everything again.
+
+"Refresh this issue", above the timeline, fetches only the selected issue (and its sub-issues, when they are included). It brings the Timeline, Evals and Sub-agents tabs up to date, along with that issue's title, state and status, in a few seconds. It does not find issues added to the board since the last board refresh; use "Refresh board" for that.
 
 ## What the page recognises in issue comments
 

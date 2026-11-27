@@ -2,7 +2,7 @@
 // All GitHub text is added to the page as text, never as HTML.
 import { client, GitHubError } from "./github.js";
 import * as Q from "./queries.js";
-import { buildTree, descendants, counts, isDone } from "./tree.js";
+import { buildTree, descendants, counts, isDone, applyIssue } from "./tree.js";
 import { buildEntries, buildRuns, buildAgents, PHASES, meanScore } from "./timeline.js";
 import { LABELS, took } from "./classify.js";
 
@@ -13,7 +13,7 @@ const store = {
   del(k) { try { localStorage.removeItem(k); } catch (e) { /* nothing to remove */ } },
 };
 const S = { gql: null, projects: [], project: null, tree: null, sel: null, tab: "timeline", off: new Set(), open: new Set(), openRun: null, openAgent: null,
-  cache: new Map(), fetchedAt: null, group: "", seq: 0, loading: "", error: "" };
+  cache: new Map(), issueAt: new Map(), fetchedAt: null, group: "", seq: 0, loading: "", error: "" };
 const STALE_MS = 15 * 60 * 1000;
 const WHO = { Runner: "eval", Claude: "talk", You: "claude" };
 const PREFERRED = ["Campaign", "Work-Type", "Guild", "Priority"];
@@ -173,13 +173,22 @@ async function loadSelection() {
     try {
       const got = await Q.fetchIssues(S.gql, missing.map(k => ({ repo: issueOf(k).repo, n: issueOf(k).n })),
         (d, t) => { if (seq === S.seq && t > 1) { S.loading = `Loading activity: ${d} of ${t} issues`; const el = $("tl").firstChild; if (el) el.textContent = S.loading; } });
-      got.forEach((issue, i) => { const entries = buildEntries(issue); for (const e of entries) e.key = missing[i]; S.cache.set(missing[i], entries); });
+      let changed = false;
+      got.forEach((issue, i) => { const entries = buildEntries(issue); for (const e of entries) e.key = missing[i]; S.cache.set(missing[i], entries); S.issueAt.set(missing[i], Date.now());
+        if (applyIssue(S.tree, missing[i], issue, S.project.id)) changed = true; });
+      if (changed && seq === S.seq) renderTree();
     } catch (e) { if (seq === S.seq) fail(e); return; }
     if (seq !== S.seq) return;
   }
   S.loading = ""; renderRight();
 }
 const scopeEntries = () => scopeKeys().flatMap(k => S.cache.get(k) || []);
+// Fetches the selected issue (and its sub-issues, when included) again, leaving the rest of the board as it is.
+function refreshIssue() {
+  if (!S.sel || S.loading) return;
+  for (const k of scopeKeys()) { S.cache.delete(k); S.issueAt.delete(k); }
+  loadSelection();
+}
 
 // ---------- right: rendering ----------
 function renderHead() {
@@ -330,6 +339,9 @@ function renderRight() {
   ta.disabled = !na; ta.textContent = na ? `Sub-agents (${na})` : "Sub-agents";
   $("tabnote").textContent = S.loading || (n && na) ? "" : `No ${[n ? "" : "eval runs", na ? "" : "sub-agents"].filter(Boolean).join(" or ")} recorded for this issue`;
   for (const [tab, name] of [[tt, "timeline"], [te, "evals"], [ta, "agents"]]) { tab.setAttribute("aria-selected", String(S.tab === name)); $("pane-" + name).hidden = S.tab !== name; }
+  const at = scopeKeys().map(k => S.issueAt.get(k)).filter(Boolean);
+  $("ifetched").textContent = S.loading || !at.length ? "" : `Activity fetched ${fmtTime(Math.min(...at))}`;
+  $("refresh-issue").disabled = !!S.loading;
   renderHead(); renderSummary(entries, runs, agents); renderChips(); renderTimeline(entries); renderEvals(runs, frozen); renderAgents(agents);
 }
 
@@ -365,6 +377,7 @@ $("agents-open").addEventListener("click", () => document.querySelectorAll(".age
 $("agents-close").addEventListener("click", () => document.querySelectorAll(".agent").forEach(d => { d.open = false; }));
 $("project").addEventListener("input", () => loadProject($("project").value).catch(fail));
 $("refresh").addEventListener("click", () => { if (S.project) refreshItems(); });
+$("refresh-issue").addEventListener("click", refreshIssue);
 let armed = 0;
 $("forget").addEventListener("click", () => {
   if (Date.now() - armed > 4000) { armed = Date.now(); $("forget").textContent = "Click again to confirm"; setTimeout(() => { $("forget").textContent = "Forget token"; }, 4000); return; }

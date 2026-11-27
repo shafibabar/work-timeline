@@ -33,7 +33,7 @@ const TIMELINE = `timelineItems(first: 100, after: $c) { pageInfo { hasNextPage 
   ... on SubIssueRemovedEvent { createdAt actor { login } subIssue { number title } }
   ... on ParentIssueAddedEvent { createdAt actor { login } parent { number title } }
   ... on AddedToProjectV2Event { createdAt actor { login } }
-  ... on ProjectV2ItemStatusChangedEvent { createdAt actor { login } previousStatus status }
+  ... on ProjectV2ItemStatusChangedEvent { createdAt actor { login } previousStatus status project { id } }
 } }`;
 
 const ISSUE = `query($owner: String!, $name: String!, $n: Int!, $c: String) { repository(owner: $owner, name: $name) { issue(number: $n) {

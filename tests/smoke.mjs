@@ -43,6 +43,7 @@ try {
   check("phase headers are drawn", ["Planning", "Build", "Evals", "Review", "Merged"].every(p => dom.includes(`<h3>${p}</h3>`)));
   check("the Evals tab is enabled with 3 runs", dom.includes(">Evals (3)</button>"));
   check("prompt and interruption cards exist", dom.includes("“fix the skill, not the graders”") && dom.includes("Turn interrupted by user"));
+  check("the per-issue refresh button and its fetch time are shown", />Refresh this issue<\/button>/.test(dom) && /id="ifetched">Activity fetched \d/.test(dom) && dom.includes(">Refresh board</button>"));
   check("the Sub-agents tab is enabled with 2 sub-agents", dom.includes(">Sub-agents (2)</button>"));
   check("a sub-agent is one timeline card with a link to its detail", count(/>Open this sub-agent<\/button>/g) === 2 && dom.includes("Explore finished · Find the widget tests · 5 steps · 1 min 38 s"));
   const ag = await chrome("--window-size=1400,900", "--dump-dom", `${base}/smoke-agents.html`);

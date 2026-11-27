@@ -31,6 +31,20 @@ export function buildTree(nodes) {
   return { issues, roots, fields: Object.fromEntries(Object.entries(fieldVals).map(([k, v]) => [k, [...v].sort()])) };
 }
 
+// Brings one issue on the tree up to date from its own freshly fetched data (see queries.js ISSUE), so refreshing a single issue
+// also corrects its title, open/closed state and board status without fetching the whole board again. Returns true if anything changed.
+export function applyIssue(tree, key, issue, projectId) {
+  const i = tree.issues.get(key);
+  if (!i || !issue) return false;
+  const before = JSON.stringify([i.title, i.state, i.closedAt, i.status]);
+  i.title = issue.title; i.state = issue.state; i.closedAt = issue.closedAt || null;
+  const moves = ((issue.timelineItems || {}).nodes || []).filter(t => t && t.__typename === "ProjectV2ItemStatusChangedEvent" && t.status && (!t.project || !projectId || t.project.id === projectId));
+  const last = moves.sort((a, b) => a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0).pop();
+  if (last) { i.status = last.status; i.fields.Status = last.status; }
+  else if (!i.fields.Status) i.status = i.state === "CLOSED" ? "Done" : "";
+  return before !== JSON.stringify([i.title, i.state, i.closedAt, i.status]);
+}
+
 export function descendants(tree, key) {
   const i = tree.issues.get(key);
   return i ? [key, ...i.children.flatMap(c => descendants(tree, c))] : [];

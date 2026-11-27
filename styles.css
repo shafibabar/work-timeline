@@ -103,6 +103,9 @@ a { color: var(--accent); }
 .tabs button[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--fg); }
 .tabs button:disabled { opacity: .4; cursor: not-allowed; }
 .tabnote { align-self: center; margin-left: 6px; font-size: 12px; color: var(--muted); }
+.tabs .spacer { flex: 1; }
+.tabs button.mini { align-self: center; margin: 0 0 6px 8px; padding: 3px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--fg); font: inherit; font-size: 13px; white-space: nowrap; }
+.tabs button.mini:disabled { opacity: .5; cursor: progress; }
 .tpane { padding: 0 14px 240px; }
 .sumrow { display: flex; flex-wrap: wrap; gap: 10px; padding: 14px 0 4px; }
 .tile { background: color-mix(in srgb, var(--accent) 9%, var(--panel)); border-radius: var(--r); padding: 8px 14px; min-width: 104px; flex: 1 1 104px; }

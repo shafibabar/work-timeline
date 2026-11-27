@@ -34,7 +34,7 @@
     <div class="counts num" id="counts"></div>
     <span class="spacer"></span>
     <span class="lbl" id="fetched"></span>
-    <button id="refresh" type="button">Refresh</button>
+    <button id="refresh" type="button" title="Fetch every issue on the board again">Refresh board</button>
     <button id="forget" type="button">Forget token</button>
   </header>
 
@@ -58,6 +58,9 @@
         <button id="tab-evals" role="tab" type="button">Evals</button>
         <button id="tab-agents" role="tab" type="button">Sub-agents</button>
         <span class="tabnote" id="tabnote"></span>
+        <span class="spacer"></span>
+        <span class="tabnote" id="ifetched"></span>
+        <button id="refresh-issue" class="mini" type="button" title="Fetch the latest activity for this issue only (and its sub-issues, when they are included). Updates the Timeline, Evals and Sub-agents tabs.">Refresh this issue</button>
       </div>
 
       <div class="scroll" id="pane-timeline"><div class="tpane">
