@@ -172,6 +172,8 @@ def main():
     event, agent, cwd = data.get("hook_event_name"), str(data.get("agent_id") or ""), data.get("cwd") or os.getcwd()
     if os.environ.get("WORK_TIMELINE_OFF") or not agent or event not in ("SubagentStart", "SubagentStop"):
         return
+    if event == "SubagentStop" and not data.get("agent_type") and not os.path.exists(data.get("agent_transcript_path") or ""):
+        return      # Claude Code's own background helpers (such as the session recap) end with a stop event but are not sub-agents: no type, no transcript
     where = target(cwd)
     if not where:
         return

@@ -117,6 +117,9 @@ ok "a long run keeps 150 steps and counts the rest" '[ "$(field "len(d[\"steps\"
 reset; run SubagentStop missing >/dev/null
 ok "a missing transcript still posts a finished record" '[ "$(field "d[\"status\"], \"steps\" in d")" = "('"'"'finished'"'"', False)" ]'
 
+reset; echo "{\"hook_event_name\":\"SubagentStop\",\"agent_id\":\"helper\",\"cwd\":\"$T/repo\",\"session_id\":\"abcdef123456\",\"last_assistant_message\":\"A recap of the session\"}" | HOME="$T/home" PATH="$T/bin:$PATH" WORK_TIMELINE_SYNC=1 python3 "$HOOK"
+ok "a stop event with no agent type and no transcript is not a sub-agent, and is not posted" '[ ! -f "$T/gh.out" ]'
+
 git -C "$T/repo" worktree add -q "$T/wt" -b worktree-agent-x
 reset; run SubagentStop plain "$T/wt" >/dev/null
 ok "a sub-agent in its own worktree posts to the main checkout's issue, from the main checkout" 'grep -q "ARGS: issue comment 12 " "$T/gh.out" && grep -q "^CWD: $T/repo$" "$T/gh.out"'
