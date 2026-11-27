@@ -1,4 +1,4 @@
-// Pure: turns an issue comment into an activity label, a one-line summary, and (for eval runs) parsed results.
+// Pure: turns an issue comment into an activity label, a one-line summary, and (for eval runs and sub-agents) parsed results.
 // The rules key on the bold first line of a comment. Add a row to RULES to teach the page a new convention.
 
 // label -> [colour group, icon]
@@ -6,7 +6,7 @@ export const LABELS = {
   "Created": ["gh", "✚"], "Issue edited": ["gh", "✎"], "Status": ["gh", "⇄"], "Sub-issue": ["gh", "⤷"],
   "Label": ["gh", "#"], "Reference": ["gh", "↗"], "Closed/Reopened": ["gh", "✓"],
   "Comment": ["talk", "❝"], "Decision": ["talk", "⚑"], "Work record": ["talk", "≡"],
-  "Prompt": ["claude", "❯"], "Interruption": ["claude", "‖"],
+  "Prompt": ["claude", "❯"], "Interruption": ["claude", "‖"], "Sub-agent": ["claude", "⧉"],
   "Branch": ["code", "⑂"], "PR": ["code", "⇡"], "Commit": ["code", "●"], "Review": ["code", "◎"], "Merge": ["code", "⇥"],
   "Eval run": ["eval", "◆"],
 };
@@ -27,6 +27,8 @@ const RULES = [
 
 const EVAL = /^\*\*Eval run (\d+):\s*(PASS|FAIL|INVALID|INCOMPLETE|started)/i;
 const STRUCT = /<!--\s*work-timeline:eval\s+([\s\S]*?)\s*-->/;
+const AGENT = /^\*\*Sub-agent (started|finished):?\s*([^*]*)\*\*/i;
+const STRUCT_AGENT = /<!--\s*work-timeline:subagent\s+([\s\S]*?)\s*-->/;
 const HIDDEN = /<!--[\s\S]*?-->/g;
 
 export const plain = s => String(s || "").replace(/\*\*|__|`/g, "").replace(/^#+\s*/, "").trim();
@@ -71,11 +73,45 @@ export function evalSummary(ev) {
     ev.delta != null ? `mean delta ${signed(ev.delta)}` : null, ev.cost != null ? `$${ev.cost.toFixed(2)}` : null].filter(Boolean).join(" · ");
 }
 
-// Comment body -> { label, kind, sum, body, eval? }
+const whole = ts => String(ts || "").replace(/\.\d+Z$/, "Z");   // GitHub's times have no fractions of a second; match them
+export const secsBetween = (a, b) => { const s = Math.round((new Date(b) - new Date(a)) / 1000); return Number.isFinite(s) && s >= 0 ? s : null; };
+export function took(s) {
+  if (s == null) return "";
+  return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min`;
+}
+
+// Sub-agent comment -> { id, type, status: "started" | "finished", description, model, started, finished, brief, steps, stepsDropped, result, outTokens, depth, phase }
+// The first line gives the type and status; the hidden block (written by hooks/log-subagent.py) gives the rest.
+export function parseAgent(body) {
+  const m = AGENT.exec(firstLine(body));
+  if (!m) return null;
+  const ag = { id: "", type: m[2].trim() || "agent", status: m[1].toLowerCase(), description: "", model: "", started: "", finished: "", brief: "", steps: [], stepsDropped: 0, result: "", outTokens: 0, depth: 1, phase: "" };
+  const s = STRUCT_AGENT.exec(String(body));
+  if (s) {
+    try {
+      const j = JSON.parse(s[1]);
+      for (const k of ["id", "type", "description", "model", "brief", "result", "phase"]) if (j[k] != null) ag[k] = String(j[k]);
+      for (const k of ["started", "finished"]) if (j[k] != null) ag[k] = whole(j[k]);
+      for (const [k, from] of [["stepsDropped", "steps_dropped"], ["outTokens", "out_tokens"], ["depth", "depth"]]) if (Number.isFinite(+j[from])) ag[k] = +j[from];
+      if (Array.isArray(j.steps)) ag.steps = j.steps.filter(x => x && typeof x === "object").map(x => ({ at: whole(x.at), tool: String(x.tool || "tool"), text: String(x.text || "") }));
+    } catch (e) { /* a malformed block falls back to the first line */ }
+  }
+  return ag;
+}
+
+export function agentSummary(ag) {
+  if (ag.status !== "finished") return `${ag.type} started, no end recorded`;
+  const n = ag.steps.length + ag.stepsDropped;
+  return [`${ag.type} finished`, ag.description, `${n} ${n === 1 ? "step" : "steps"}`, took(secsBetween(ag.started, ag.finished))].filter(Boolean).join(" · ");
+}
+
+// Comment body -> { label, kind, sum, body, eval?, agent? }
 export function classifyComment(body) {
   const line = firstLine(body), shown = String(body || "").replace(HIDDEN, "").trim();
   const ev = parseEval(body);
   if (ev) return { label: "Eval run", kind: "eval", sum: evalSummary(ev), body: shown, eval: ev };
+  const ag = parseAgent(body);
+  if (ag) return { label: "Sub-agent", kind: "subagent", sum: clip(agentSummary(ag)), body: ag.brief, agent: ag };
   for (const [label, re, kind] of RULES) {
     if (!re.test(line)) continue;
     if (kind === "prompt") {

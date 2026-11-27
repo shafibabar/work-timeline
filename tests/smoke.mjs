@@ -18,6 +18,7 @@ const page = (extra = "") => fs.readFileSync(path.join(root, "index.html"), "utf
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://x");
   if (url.pathname === "/smoke.html") { res.writeHead(200, { "content-type": "text/html" }); res.end(page()); return; }
+  if (url.pathname === "/smoke-agents.html") { res.writeHead(200, { "content-type": "text/html" }); res.end(page('<script type="module" src="tests/smoke-agents.js"></script>')); return; }
   if (url.pathname === "/smoke-evals.html") { res.writeHead(200, { "content-type": "text/html" }); res.end(page('<script type="module" src="tests/smoke-evals.js"></script>')); return; }
   const file = path.join(root, path.normalize(url.pathname));
   if (!file.startsWith(root) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); res.end(); return; }
@@ -42,10 +43,18 @@ try {
   check("phase headers are drawn", ["Planning", "Build", "Evals", "Review", "Merged"].every(p => dom.includes(`<h3>${p}</h3>`)));
   check("the Evals tab is enabled with 3 runs", dom.includes(">Evals (3)</button>"));
   check("prompt and interruption cards exist", dom.includes("“fix the skill, not the graders”") && dom.includes("Turn interrupted by user"));
-  check("no script text from GitHub became markup", !dom.includes("<script>alert"));
+  check("the Sub-agents tab is enabled with 2 sub-agents", dom.includes(">Sub-agents (2)</button>"));
+  check("a sub-agent is one timeline card with a link to its detail", count(/>Open this sub-agent<\/button>/g) === 2 && dom.includes("Explore finished · Find the widget tests · 5 steps · 1 min 38 s"));
+  const ag = await chrome("--window-size=1400,900", "--dump-dom", `${base}/smoke-agents.html`);
+  check("the Sub-agents tab shows the brief, steps and result", /id="pane-agents">/.test(ag)
+    && ag.includes("Find every test that covers the widget.") && ag.includes('title="mcp__files__read_file">read_file</span>') && ag.includes("tests/widget.test.js") && ag.includes("3 later steps were not recorded"));
+  check("a sub-agent with no end is shown as such", ag.includes("◌ no end recorded") && ag.includes("Only the start was recorded."));
+  check("no script text from GitHub became markup", !dom.includes("<script>alert") && !ag.includes("<script>alert") && ag.includes("&lt;script&gt;alert(1)"));
   if (process.argv.includes("--shot")) {
     await chrome("--window-size=1400,900", `--screenshot=${path.join(root, ".smoke", "timeline.png")}`, `${base}/smoke.html`);
     await chrome("--window-size=1400,900", `--screenshot=${path.join(root, ".smoke", "evals.png")}`, `${base}/smoke-evals.html`);
+    await chrome("--window-size=1400,900", `--screenshot=${path.join(root, ".smoke", "agents.png")}`, `${base}/smoke-agents.html`);
+    await chrome("--window-size=820,900", `--screenshot=${path.join(root, ".smoke", "agents-narrow.png")}`, `${base}/smoke-agents.html`);
     await chrome("--window-size=820,900", `--screenshot=${path.join(root, ".smoke", "narrow.png")}`, `${base}/smoke.html`);
     console.log("screenshots saved in .smoke/");
   }

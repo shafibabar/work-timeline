@@ -2,3 +2,4 @@
 node_modules/
 *.log
 .smoke/
+__pycache__/

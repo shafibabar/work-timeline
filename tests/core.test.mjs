@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyComment, parseEval, LABELS } from "../js/classify.js";
-import { buildEntries, buildRuns, PHASES, meanScore } from "../js/timeline.js";
+import { classifyComment, parseEval, parseAgent, took, LABELS } from "../js/classify.js";
+import { buildEntries, buildRuns, buildAgents, mergeAgents, PHASES, meanScore } from "../js/timeline.js";
 import { buildTree, descendants, counts, isDone } from "../js/tree.js";
 import { issue, items } from "./fixtures.mjs";
 
@@ -14,6 +14,7 @@ test("comment first lines map to the right label", () => {
     ["**Approved (product owner, 2026-11-27):** yes", "Decision"], ["**Go (product owner, 2026-11-27):** start", "Decision"],
     ["**Eval run 4: PASS.** 3/3 cases", "Eval run"], ["**Eval run 3: INVALID** (limit)", "Eval run"],
     ["**Claude prompt** (2026-11-27 10:52)\n\n> hello", "Prompt"], ["**Interruption** (2026-11-27 10:53)", "Interruption"],
+    ["**Sub-agent started: Explore** (2026-11-27 10:54)", "Sub-agent"], ["**Sub-agent finished: my-plugin:reviewer** (2026-11-27 10:55)", "Sub-agent"], ["**Sub-agent notes** for later", "Comment"],
     ["PR #1504 merged into the integration branch", "Comment"], ["Carried from #1450", "Comment"],
   ];
   for (const [body, label] of cases) assert.equal(classifyComment(body).label, label, body);
@@ -41,6 +42,7 @@ test("entries are sorted, labelled and deduplicated", () => {
   assert.equal(count("Commit"), 1, "the PR commit and its issue reference are one entry");
   assert.equal(count("Merge"), 1, "the merge commit is not shown twice");
   assert.equal(count("Eval run"), 3); assert.equal(count("Prompt"), 1); assert.equal(count("Interruption"), 1);
+  assert.equal(count("Sub-agent"), 2, "a sub-agent's started and finished comments are one entry");
   assert.equal(count("Decision"), 1); assert.equal(count("Reference"), 1); assert.equal(count("Comment"), 1);
   assert.equal(count("Status"), 4); assert.equal(count("Review"), 1);
   assert.ok(es.every(e => LABELS[e.label]), "every label is a known label");
@@ -72,6 +74,35 @@ test("eval runs collect their milestones", () => {
   assert.equal(r3.ms[0].text, "Run started");
   assert.equal(r3.ms.length, 2, "nothing after hand-off to review is attached");
   assert.equal(meanScore(r1, "with").toFixed(2), "0.44"); assert.equal(meanScore(r2, "with"), null);
+});
+
+test("a sub-agent comment is parsed from its hidden block, and from its first line without one", () => {
+  const ag = parseAgent('**Sub-agent finished: Explore** (x)\n\n<!-- work-timeline:subagent {"id":"a9","type":"Explore","status":"finished","started":"2026-01-02T10:00:00.500Z","finished":"2026-01-02T10:01:05Z","brief":"\\u003cb\\u003e --\\u003e","steps":[{"at":"2026-01-02T10:00:01.123Z","tool":"Read","text":"a.js"},null,"x"],"steps_dropped":2,"out_tokens":7} -->');
+  assert.deepEqual([ag.id, ag.type, ag.status, ag.started, ag.brief, ag.stepsDropped, ag.outTokens], ["a9", "Explore", "finished", "2026-01-02T10:00:00Z", "<b> -->", 2, 7]);
+  assert.deepEqual(ag.steps, [{ at: "2026-01-02T10:00:01Z", tool: "Read", text: "a.js" }]);
+  const bare = parseAgent("**Sub-agent finished: reviewer** by hand <!-- work-timeline:subagent {broken -->");
+  assert.deepEqual([bare.type, bare.status, bare.id, bare.steps.length], ["reviewer", "finished", "", 0]);
+  assert.equal(parseAgent("**Fix applied** (subagent)"), null);
+  assert.deepEqual([took(9), took(98), took(3725), took(null)], ["9 s", "1 min 38 s", "1 h 2 min", ""]);
+});
+
+test("sub-agents: start and finish merge into one entry at the start time", () => {
+  const es = buildEntries(issue), subs = es.filter(e => e.label === "Sub-agent"), agents = buildAgents(es);
+  assert.deepEqual(subs.map(e => [e.ts, e.sum]), [
+    ["2026-01-02T11:10:02Z", "Explore finished · Find the widget tests · 5 steps · 1 min 38 s"],
+    ["2026-01-02T11:15:00Z", "general-purpose started, no end recorded"]]);
+  assert.equal(PHASES[subs[0].ph], "Build");
+  assert.deepEqual(agents.map(a => [a.key, a.done, a.secs, a.steps.length, a.stepsDropped]), [["12-a1", true, 98, 2, 3], ["12-a2", false, null, 0, 0]]);
+  assert.equal(agents[0].result, "Two test files cover it. <script>alert(1)</script>");
+  assert.equal(agents[0].brief, subs[0].body);
+});
+
+test("sub-agents: a resumed one keeps its first start and latest finish; a finish alone still shows", () => {
+  const e = (ts, status, id, extra = {}) => ({ issue: 1, ts, label: "Sub-agent", sum: "", url: "u" + ts, kind: "subagent", agent: { ...parseAgent(`**Sub-agent ${status}: t**`), id, ...extra } });
+  const out = mergeAgents([e("2026-01-02T10:00:00Z", "started", "r"), e("2026-01-02T10:05:00Z", "finished", "r", { result: "first" }), e("2026-01-02T10:06:00Z", "started", "r"),
+    e("2026-01-02T10:09:00Z", "finished", "r", { result: "second" }), e("2026-01-02T11:00:00Z", "finished", "solo"), e("2026-01-02T12:00:00Z", "finished", ""), e("2026-01-02T12:30:00Z", "finished", "")]);
+  assert.deepEqual(out.map(x => [x.ts, x.agent.result, x.agent.finished]), [["2026-01-02T10:00:00Z", "second", "2026-01-02T10:09:00Z"], ["2026-01-02T11:00:00Z", "", "2026-01-02T11:00:00Z"],
+    ["2026-01-02T12:00:00Z", "", "2026-01-02T12:00:00Z"], ["2026-01-02T12:30:00Z", "", "2026-01-02T12:30:00Z"]]);
 });
 
 test("the tree nests sub-issues, attaches pull requests and skips drafts", () => {

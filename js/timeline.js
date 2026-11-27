@@ -1,5 +1,5 @@
-// Pure: turns one issue's GitHub data into sorted activity entries, assigns each a phase, and groups eval runs.
-import { classifyComment } from "./classify.js";
+// Pure: turns one issue's GitHub data into sorted activity entries, assigns each a phase, and groups eval runs and sub-agents.
+import { classifyComment, agentSummary, secsBetween } from "./classify.js";
 
 export const PHASES = ["Planning", "Build", "Evals", "Review", "Merged"];
 const login = a => (a && a.login) || "";
@@ -13,7 +13,7 @@ export function prBelongs(pr, n) {
 // issue: the GraphQL Issue node (see queries.js ISSUE_FIELDS). Returns entries sorted oldest first, each with a phase.
 export function buildEntries(issue) {
   const n = issue.number, out = [], seenCommit = new Set(), mergedPrs = new Set();
-  const add = (ts, label, sum, x = {}) => { if (ts) out.push({ issue: n, ts, label, sum, actor: x.actor || "", body: x.body || "", url: x.url || issue.url, kind: x.kind || "", eval: x.eval || null }); };
+  const add = (ts, label, sum, x = {}) => { if (ts) out.push({ issue: n, ts, label, sum, actor: x.actor || "", body: x.body || "", url: x.url || issue.url, kind: x.kind || "", eval: x.eval || null, agent: x.agent || null }); };
 
   add(issue.createdAt, "Created", issue.parent ? `Issue created as sub-issue of #${issue.parent.number}` : "Issue created", { actor: login(issue.author), body: issue.body || "" });
   for (const e of (issue.userContentEdits || {}).nodes || []) add(e.editedAt, "Issue edited", "Issue description edited", { actor: login(e.editor) });
@@ -37,7 +37,7 @@ export function buildEntries(issue) {
   for (const t of nodes) {
     const actor = login(t.actor || t.author);
     switch (t.__typename) {
-      case "IssueComment": { const c = classifyComment(t.body); add(t.createdAt, c.label, c.sum, { actor, body: c.body, url: t.url, kind: c.kind, eval: c.eval }); break; }
+      case "IssueComment": { const c = classifyComment(t.body); add(t.createdAt, c.label, c.sum, { actor, body: c.body, url: t.url, kind: c.kind, eval: c.eval, agent: c.agent }); break; }
       case "ClosedEvent": add(t.createdAt, "Closed/Reopened", "Issue closed", { actor }); break;
       case "ReopenedEvent": add(t.createdAt, "Closed/Reopened", "Issue reopened", { actor }); break;
       case "LabeledEvent": add(t.createdAt, "Label", `Label added: ${t.label.name}`, { actor }); break;
@@ -62,8 +62,38 @@ export function buildEntries(issue) {
       }
     }
   }
-  out.sort((a, b) => a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0);
-  return assignPhases(out);
+  const merged = mergeAgents(out);
+  merged.sort((a, b) => a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0);
+  return assignPhases(merged);
+}
+
+// A sub-agent posts a "started" comment and later a "finished" one. They become one entry, placed where the sub-agent started.
+// A sub-agent that was killed never posts the second comment, so its entry stays as "started, no end recorded".
+export function mergeAgents(entries) {
+  const byId = new Map(), idOf = e => e.agent.id || `${e.url} ${e.ts}`;
+  for (const e of entries) {
+    if (!e.agent) continue;
+    const g = byId.get(idOf(e)) || { start: null, end: null };
+    if (e.agent.status === "finished") { if (!g.end || e.ts > g.end.ts) g.end = e; }       // a resumed sub-agent finishes again: keep the latest
+    else if (!g.start || e.ts < g.start.ts) g.start = e;
+    byId.set(idOf(e), g);
+  }
+  const keep = new Set();
+  for (const [id, { start, end }] of byId) {
+    const e = end || start, ag = { ...e.agent, id };
+    ag.started = (end && end.agent.started) || (start && (start.agent.started || start.ts)) || e.ts;
+    ag.finished = end ? end.agent.finished || end.ts : "";
+    if (ag.finished && ag.finished < ag.started) ag.started = ag.finished;
+    e.agent = ag; e.ts = ag.started; e.sum = agentSummary(ag); keep.add(e);
+  }
+  return entries.filter(e => !e.agent || keep.has(e));
+}
+
+// entries (one or many issues, any order) -> sub-agents, oldest first
+export function buildAgents(entries) {
+  return entries.filter(e => e.agent).map(e => ({ ...e.agent, key: `${e.issue}-${e.agent.id}`, issue: e.issue, url: e.url, done: e.agent.status === "finished",
+    secs: e.agent.status === "finished" ? secsBetween(e.agent.started, e.agent.finished) : null }))
+    .sort((a, b) => a.started < b.started ? -1 : a.started > b.started ? 1 : 0);
 }
 
 // Phases only move forward. Each starts at the first entry that signals it.

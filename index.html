@@ -56,6 +56,7 @@
       <div class="tabs" role="tablist">
         <button id="tab-timeline" role="tab" type="button">Timeline</button>
         <button id="tab-evals" role="tab" type="button">Evals</button>
+        <button id="tab-agents" role="tab" type="button">Sub-agents</button>
         <span class="tabnote" id="tabnote"></span>
       </div>
 
@@ -88,6 +89,19 @@
           </div>
         </div>
         <div id="runs"></div>
+      </div></div>
+
+      <div class="scroll" id="pane-agents" hidden><div class="tpane">
+        <div class="sumrow" id="agtiles"></div>
+        <div class="bar">
+          <div class="barrow">
+            <label class="lbl" for="ag-type">Type</label><select id="ag-type"><option value="">All types</option></select>
+            <label><input type="checkbox" class="af" value="done" checked> Finished</label>
+            <label><input type="checkbox" class="af" value="open" checked> No end recorded</label>
+            <button class="link" id="agents-open" type="button">Expand all</button><button class="link" id="agents-close" type="button">Collapse all</button>
+          </div>
+        </div>
+        <div id="agents"></div>
       </div></div>
     </section>
   </main>

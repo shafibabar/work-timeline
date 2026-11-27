@@ -181,6 +181,10 @@ td.case { font-family: var(--mono); font-size: 12px; }
 .who { font-size: 11px; letter-spacing: .05em; text-transform: uppercase; border-radius: 999px; text-align: center; padding: 1px 0; background: color-mix(in srgb, var(--g) 18%, var(--panel)); }
 .ms details summary { cursor: pointer; font-size: 12px; color: var(--accent); }
 .frozen { color: var(--muted); font-size: 13px; padding: 8px 2px 0; }
+.ms.steps li { grid-template-columns: 76px 104px minmax(0, 1fr); }
+.ms.steps .who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 8px; text-transform: none; letter-spacing: 0; }
+.ms.steps .txt { font-size: 13px; overflow-wrap: anywhere; }
+.verdict.DONE { color: var(--ok); } .verdict.OPEN { color: var(--warn); }
 #toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 6px 14px; border-radius: var(--r); font-size: 13px; z-index: 50; max-width: 90vw; }
 
 @container (max-width: 760px) {
@@ -188,7 +192,7 @@ td.case { font-family: var(--mono); font-size: 12px; }
   .ev { grid-template-columns: 34px minmax(0, 1fr); }
   .ev .node { grid-column: 1; }
   .ev.L .slot, .ev.R .slot { grid-column: 2; }
-  .ms li { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .ms li, .ms.steps li { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .ms .who { justify-self: start; padding: 1px 10px; }
 }
 @media (max-width: 640px) {

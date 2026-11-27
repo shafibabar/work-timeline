@@ -1,10 +1,10 @@
-// Wires the page together: token screen, project choice, issue tree, timeline and evals.
+// Wires the page together: token screen, project choice, issue tree, timeline, evals and sub-agents.
 // All GitHub text is added to the page as text, never as HTML.
 import { client, GitHubError } from "./github.js";
 import * as Q from "./queries.js";
 import { buildTree, descendants, counts, isDone } from "./tree.js";
-import { buildEntries, buildRuns, PHASES, meanScore } from "./timeline.js";
-import { LABELS } from "./classify.js";
+import { buildEntries, buildRuns, buildAgents, PHASES, meanScore } from "./timeline.js";
+import { LABELS, took } from "./classify.js";
 
 const $ = id => document.getElementById(id);
 const store = {
@@ -12,7 +12,7 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } },
   del(k) { try { localStorage.removeItem(k); } catch (e) { /* nothing to remove */ } },
 };
-const S = { gql: null, projects: [], project: null, tree: null, sel: null, tab: "timeline", off: new Set(), open: new Set(), openRun: null,
+const S = { gql: null, projects: [], project: null, tree: null, sel: null, tab: "timeline", off: new Set(), open: new Set(), openRun: null, openAgent: null,
   cache: new Map(), fetchedAt: null, group: "", seq: 0, loading: "", error: "" };
 const STALE_MS = 15 * 60 * 1000;
 const WHO = { Runner: "eval", Claude: "talk", You: "claude" };
@@ -162,7 +162,7 @@ function renderTree() {
 }
 
 // ---------- right: loading the selected issue ----------
-function select(key) { S.sel = key; S.tab = "timeline"; S.openRun = null; store.set("wt-sel-" + S.project.id, key); reveal(key); renderTree(); loadSelection(); }
+function select(key) { S.sel = key; S.tab = "timeline"; S.openRun = null; S.openAgent = null; store.set("wt-sel-" + S.project.id, key); reveal(key); renderTree(); loadSelection(); }
 const scopeKeys = () => $("incl").checked ? descendants(S.tree, S.sel) : [S.sel];
 async function loadSelection() {
   if (!S.sel) { renderRight(); return; }
@@ -194,11 +194,11 @@ function renderHead() {
       h("span", {}, PREFERRED.map(n => i.fields[n]).filter(Boolean).join(" · ")),
       ext(i.url, "Open on GitHub ↗")));
 }
-function renderSummary(entries, runs) {
+function renderSummary(entries, runs, agents) {
   const i = issueOf(S.sel), days = Math.max(1, Math.ceil(mins(i.createdAt, i.closedAt || new Date().toISOString()) / 1440));
   const count = l => entries.filter(e => e.label === l).length;
   $("tiles").replaceChildren(tile(String(days), (days === 1 ? "day " : "days ") + (i.closedAt ? "to close" : "open")), tile(String(count("Prompt")), "prompts"),
-    tile(String(count("Interruption")), "interruptions"), tile(String(runs.length), "eval runs"), tile(money(runs.reduce((s, r) => s + (r.cost || 0), 0)), "eval cost"));
+    tile(String(count("Interruption")), "interruptions"), tile(String(agents.length), agents.length === 1 ? "sub-agent" : "sub-agents"), tile(String(runs.length), "eval runs"), tile(money(runs.reduce((s, r) => s + (r.cost || 0), 0)), "eval cost"));
   const ks = i.children.map(issueOf);
   $("subprog").replaceChildren(...(ks.length ? [h("span", { class: "lbl" }, `Sub-issues · ${ks.filter(isDone).length} of ${ks.length} done`),
     ...ks.map(k => h("button", { type: "button", title: `${k.title} · ${k.status || k.state}`, on: { click: () => select(k.key) } }, h("i", { class: dotClass(k) }), "#" + k.n))] : []));
@@ -235,6 +235,7 @@ function renderTimeline(entries) {
           h("div", { class: "more" },
             h("div", { class: "sub" }, h("span", {}, "#" + e.issue), e.actor ? h("span", {}, e.actor) : null,
               e.eval ? h("button", { class: "link", type: "button", on: { click: () => { S.tab = "evals"; S.openRun = `${e.issue}-${e.eval.n}`; renderRight(); } } }, "Open this run") : null,
+              e.agent ? h("button", { class: "link", type: "button", on: { click: () => { S.tab = "agents"; S.openAgent = `${e.issue}-${e.agent.id}`; renderRight(); } } }, "Open this sub-agent") : null,
               ext(e.url, "On GitHub ↗")),
             e.body && e.body !== e.sum && e.label !== "Eval run" ? h("div", { class: "body" }, e.body) : null));
         return h("li", { class: `ev g-${grp} ${k++ % 2 ? "R" : "L"}` }, h("div", { class: "slot" }, card), h("span", { class: "node" }));
@@ -286,16 +287,50 @@ function renderEvals(runs, frozen) {
   const notes = frozen.map(f => h("div", { class: "frozen" }, `#${f.issue} · ${fmtStamp(f.ts)} · ${f.text}`));
   $("runs").replaceChildren(...(cards.length ? cards : [h("div", { class: "note" }, "No runs match these filters.")]), ...notes);
 }
+const toolName = t => t.startsWith("mcp__") ? t.split("__").pop() : t;   // a connector's tool: show its own name, keep the full one as a tooltip
+function renderAgents(agents) {
+  const types = [...new Set(agents.map(a => a.type))].sort(), pick = $("ag-type"), was = pick.value;
+  pick.replaceChildren(h("option", { value: "" }, "All types"), ...types.map(t => h("option", {}, t)));
+  pick.value = types.includes(was) ? was : "";
+  const want = [...document.querySelectorAll(".af")].filter(c => c.checked).map(c => c.value);
+  const done = agents.filter(a => a.done), n = a => a.steps.length + a.stepsDropped;
+  $("agtiles").replaceChildren(tile(String(agents.length), agents.length === 1 ? "sub-agent" : "sub-agents"), tile(String(done.length), "finished"),
+    tile(String(agents.length - done.length), "no end recorded"), tile(took(done.reduce((s, a) => s + (a.secs || 0), 0)) || "0 s", "total running time"),
+    tile(String(agents.reduce((s, a) => s + n(a), 0)), "steps"), tile(agents.reduce((s, a) => s + a.outTokens, 0).toLocaleString("en-US"), "output tokens"));
+  const shown = [...agents].reverse().filter(a => want.includes(a.done ? "done" : "open") && (!pick.value || a.type === pick.value));
+  const cards = shown.map((a, idx) => {
+    const day0 = localDate(a.started);
+    return h("details", { class: "run agent", open: S.openAgent ? S.openAgent === a.key : idx === 0 },
+      h("summary", {}, h("b", {}, a.type), h("span", { class: "verdict " + (a.done ? "DONE" : "OPEN") }, a.done ? "✓ finished" : "◌ no end recorded"),
+        a.description ? h("span", {}, a.description) : null, h("span", { class: "lbl" }, "#" + a.issue),
+        h("span", { class: "lbl num" }, [a.done ? `${fmtStamp(a.started)} – ${fmtTime(a.finished)} · ${took(a.secs)}` : `Started ${fmtStamp(a.started)}`, a.done ? `${n(a)} ${n(a) === 1 ? "step" : "steps"}` : null].filter(Boolean).join(" · "))),
+      h("div", { class: "in" },
+        h("div", { class: "facts num" },
+          a.model ? h("span", {}, "Model ", h("b", {}, a.model)) : null,
+          a.outTokens ? h("span", {}, "Output tokens ", h("b", {}, a.outTokens.toLocaleString("en-US"))) : null,
+          a.phase ? h("span", {}, "Workflow phase ", h("b", {}, a.phase)) : null,
+          a.depth > 1 ? h("span", {}, "Spawned by another sub-agent, depth ", h("b", {}, String(a.depth))) : null,
+          ext(a.url, "On GitHub ↗")),
+        !a.done ? h("div", { class: "frozen" }, "Only the start was recorded. The sub-agent may still be running, or it was stopped before it could finish. Its brief, steps and result are recorded when it finishes.") : [
+          h("div", {}, h("div", { class: "sect" }, "Brief"), h("div", { class: "body" }, a.brief || "Not recorded.")),
+          h("div", {}, h("div", { class: "sect" }, "Steps"),
+            n(a) ? h("ul", { class: "ms steps" }, a.steps.map(s => h("li", {}, h("span", { class: "time" }, s.at ? (localDate(s.at) === day0 ? new Date(s.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit" }) : fmtStamp(s.at)) : ""),
+              h("span", { class: "who g-claude", title: s.tool }, toolName(s.tool)), h("div", { class: "txt" }, s.text)))) : h("div", { class: "frozen" }, "The sub-agent used no tools."),
+            a.stepsDropped ? h("div", { class: "frozen" }, `${a.stepsDropped} later ${a.stepsDropped === 1 ? "step was" : "steps were"} not recorded, to keep the comment within GitHub's size limit.`) : null),
+          h("div", {}, h("div", { class: "sect" }, "Result"), h("div", { class: "body" }, a.result || "Not recorded."))]));
+  });
+  $("agents").replaceChildren(...(cards.length ? cards : [h("div", { class: "note" }, "No sub-agents match these filters.")]));
+}
 function renderRight() {
   if (!S.tree || !S.sel) { $("ihead").replaceChildren(h("h2", {}, S.error || "Loading your project…")); $("tl").replaceChildren(); return; }
-  const entries = scopeEntries(), { runs, frozen } = buildRuns(entries), n = runs.length;
-  if (!n) S.tab = "timeline";
-  const te = $("tab-evals"), tt = $("tab-timeline");
+  const entries = scopeEntries(), { runs, frozen } = buildRuns(entries), agents = buildAgents(entries), n = runs.length, na = agents.length;
+  if ((S.tab === "evals" && !n) || (S.tab === "agents" && !na)) S.tab = "timeline";
+  const te = $("tab-evals"), tt = $("tab-timeline"), ta = $("tab-agents");
   te.disabled = !n; te.textContent = n ? `Evals (${n})` : "Evals";
-  $("tabnote").textContent = n || S.loading ? "" : "No eval runs recorded for this issue";
-  tt.setAttribute("aria-selected", String(S.tab === "timeline")); te.setAttribute("aria-selected", String(S.tab === "evals"));
-  $("pane-timeline").hidden = S.tab !== "timeline"; $("pane-evals").hidden = S.tab !== "evals";
-  renderHead(); renderSummary(entries, runs); renderChips(); renderTimeline(entries); renderEvals(runs, frozen);
+  ta.disabled = !na; ta.textContent = na ? `Sub-agents (${na})` : "Sub-agents";
+  $("tabnote").textContent = S.loading || (n && na) ? "" : `No ${[n ? "" : "eval runs", na ? "" : "sub-agents"].filter(Boolean).join(" or ")} recorded for this issue`;
+  for (const [tab, name] of [[tt, "timeline"], [te, "evals"], [ta, "agents"]]) { tab.setAttribute("aria-selected", String(S.tab === name)); $("pane-" + name).hidden = S.tab !== name; }
+  renderHead(); renderSummary(entries, runs, agents); renderChips(); renderTimeline(entries); renderEvals(runs, frozen); renderAgents(agents);
 }
 
 // ---------- wiring ----------
@@ -319,10 +354,15 @@ $("incl").addEventListener("input", loadSelection);
 document.querySelectorAll(".vf").forEach(c => c.addEventListener("input", renderRight));
 $("chips-all").addEventListener("click", () => { S.off.clear(); renderChips(); renderTimeline(scopeEntries()); });
 $("chips-none").addEventListener("click", () => { S.off = new Set(Object.keys(LABELS)); renderChips(); renderTimeline(scopeEntries()); });
-$("runs-open").addEventListener("click", () => document.querySelectorAll(".run").forEach(d => { d.open = true; }));
-$("runs-close").addEventListener("click", () => document.querySelectorAll(".run").forEach(d => { d.open = false; }));
+$("runs-open").addEventListener("click", () => document.querySelectorAll("#runs .run").forEach(d => { d.open = true; }));
+$("runs-close").addEventListener("click", () => document.querySelectorAll("#runs .run").forEach(d => { d.open = false; }));
 $("tab-timeline").addEventListener("click", () => { S.tab = "timeline"; renderRight(); });
 $("tab-evals").addEventListener("click", () => { S.tab = "evals"; S.openRun = null; renderRight(); });
+$("tab-agents").addEventListener("click", () => { S.tab = "agents"; S.openAgent = null; renderRight(); });
+document.querySelectorAll(".af").forEach(c => c.addEventListener("input", renderRight));
+$("ag-type").addEventListener("input", renderRight);
+$("agents-open").addEventListener("click", () => document.querySelectorAll(".agent").forEach(d => { d.open = true; }));
+$("agents-close").addEventListener("click", () => document.querySelectorAll(".agent").forEach(d => { d.open = false; }));
 $("project").addEventListener("input", () => loadProject($("project").value).catch(fail));
 $("refresh").addEventListener("click", () => { if (S.project) refreshItems(); });
 let armed = 0;
